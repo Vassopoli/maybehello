@@ -1,0 +1,43 @@
+name: Deploy to S3
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # Required for assuming AWS IAM role
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Load secrets from 1Password
+        id: op-secrets
+        uses: 1password/load-secrets-action@v1
+        with:
+          # The user needs to set the OP_SERVICE_ACCOUNT_TOKEN secret in the repository settings
+          export-env: false
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          # The following secrets are expected to be in a 1Password vault.
+          AWS_ROLE_TO_ASSUME: "op://Service Account Vault/IAM Role DeployMaybeHello/credential"
+          S3_BUCKET: "op://Service Account Vault/S3 Bucket MaybeHello/credential"
+          CLOUDFRONT_DISTRIBUTION_ID: "op://Service Account Vault/CloudFront MaybeHello/credential"
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ steps.op-secrets.outputs.AWS_ROLE_TO_ASSUME }}
+          aws-region: us-east-1
+
+      - name: Deploy to S3 with AWS CLI
+        run: |
+          aws s3 sync public/ s3://${{ steps.op-secrets.outputs.S3_BUCKET }} --delete
+
+      - name: Invalidate CloudFront
+        run: |
+          aws cloudfront create-invalidation --distribution-id ${{ steps.op-secrets.outputs.CLOUDFRONT_DISTRIBUTION_ID }} --paths "/*"
